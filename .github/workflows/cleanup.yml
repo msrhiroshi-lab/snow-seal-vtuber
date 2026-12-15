@@ -1,0 +1,83 @@
+name: Snow Seal Cleanup
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Cleanup mode"
+        required: true
+        default: "preview"
+        type: choice
+        options:
+          - preview
+          - cleanup
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Check release and list files
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          import os
+          from pathlib import Path
+
+          assert Path("index.html").stat().st_size > 6000000
+          assert "1.10" in Path("index.html").read_text()
+          assert Path("README.md").is_file()
+
+          files = subprocess.check_output(
+              ["git", "ls-files", "-z"]
+          ).decode().split("\0")
+
+          keep = {
+              "index.html",
+              "README.md"
+          }
+
+          candidates = [
+              f for f in files
+              if f and f not in keep
+              and not f.startswith(".")
+              and not any(
+                  p.startswith(".")
+                  for p in f.split("/")
+              )
+              and Path(f).suffix.lower()
+              in {".html", ".png", ".jpg",
+                  ".jpeg", ".webp", ".zip"}
+          ]
+
+          print("DELETE CANDIDATES:")
+          for f in candidates:
+              print(f)
+
+          print("TOTAL:", len(candidates))
+
+          if os.environ["MODE"] == "cleanup":
+              for f in candidates:
+                  subprocess.run(
+                      ["git", "rm", "--", f],
+                      check=True
+                  )
+          PY
+
+      - name: Commit cleanup
+        if: inputs.mode == 'cleanup'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --cached --quiet; then
+            git commit -m "Clean up development files"
+            git push origin main
+          fi
